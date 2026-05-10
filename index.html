@@ -1,0 +1,760 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { 
+  Search, Building, X, Info, Download, 
+  ChevronRight, Plus, Settings, 
+  Save, User, FileText, Home, Trash2, Camera, Star, Edit3, Layout,
+  ExternalLink, LogOut, Maximize2, ShieldCheck, Lock
+} from 'lucide-react';
+
+import { initializeApp } from 'firebase/app';
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken } from 'firebase/auth';
+
+// ==========================================
+// ★ 指定された強固なパスワード
+// ==========================================
+const ADMIN_PASSWORD = 'Takeoyasui193?!a絵葉書'; 
+
+let auth = null;
+try {
+  if (typeof __firebase_config !== 'undefined') {
+    const firebaseConfig = JSON.parse(__firebase_config);
+    const app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+  }
+} catch (e) {
+  console.error("Firebase init error:", e);
+}
+
+// --- 初期マスターデータ（完全版） ---
+const INITIAL_MASTER_DATA = {
+  eras: ['幕末', '明治', '大正', '昭和', '戦後'],
+  locations: [
+    '北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県',
+    '茨城県', '栃木県', '群馬県', '埼玉県', '千葉県', '東京都', '神奈川県',
+    '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県',
+    '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県',
+    '奈良県', '和歌山県', '鳥取県', '島根県', '岡山県', '広島県', '山口県',
+    '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県',
+    '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県',
+    '台湾', '満州', '樺太', '船舶', '不明'
+  ],
+  usages: ['駅舎', '役場', 'ホテル', '銀行', '宮殿', '展望塔', '学校', '百貨店', '娯楽施設', '宗教建築', 'その他'],
+  architects: ['辰野金吾', 'W.K.バルトン', 'フランク・ロイド・ライト', '片山東熊', '妻木頼黃', '遠藤新', 'アントニン・レーモンド', '不明・その他']
+};
+
+const INITIAL_POSTCARDS = [
+  {
+    id: 1,
+    title: '東京駅丸の内駅舎',
+    location: '東京都',
+    eras: ['大正'],
+    year: '1914年（大正3年）竣工',
+    architects: ['辰野金吾'],
+    usages: ['駅舎'],
+    description: 'ルネサンス建築に英国風レンガ造りを加えた「辰野式」の代表作。本絵葉書は開業当時の姿を捉えた貴重な一枚。',
+    images: ['https://images.unsplash.com/photo-1542052125323-e69ad37a47c2?q=80&w=800'],
+    tags: ['煉瓦造', '停車場'],
+    isFeatured: true
+  }
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('home');
+  const [postcards, setPostcards] = useState(INITIAL_POSTCARDS);
+  const [masterData, setMasterData] = useState(INITIAL_MASTER_DATA);
+  const [selectedPostcard, setSelectedPostcard] = useState(null);
+
+  // --- 通知・ダイアログ ---
+  const [toast, setToast] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
+
+  // --- サイトコンテンツ ---
+  const [siteContent, setSiteContent] = useState({
+    homeTitle: "失われた景観を、一枚の紙片から読み解く。",
+    homeDescription: "本アーカイブは、幕末・明治・大正・昭和初期に発行された建築絵葉書を高解像度でデジタル化し、建築史学、都市史研究、および広く歴史に関心を持つ方々へ提供することを目的としています。",
+    aboutText: "戦前の日本において、絵葉書は新しい建築物や都市の発展を記録・伝達する重要なメディアでした。本プロジェクトは、散逸した資料を体系的に集約することを目指しています。",
+    terms: "本アーカイブの利用にあたっては以下の規約を遵守してください。\n1. 研究・教育目的の利用は無償・自由です。\n2. 出典明記を必須とします。",
+    snsLinks: [
+      { name: 'X (旧Twitter)', url: 'https://twitter.com/example' },
+      { name: 'YouTube', url: 'https://youtube.com/example' }
+    ]
+  });
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filters, setFilters] = useState({ era: 'すべて', location: 'すべて', usage: 'すべて', architect: 'すべて' });
+
+  // --- 管理者用State ---
+  const [isAdminAuth, setIsAdminAuth] = useState(false);
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [adminSubTab, setAdminSubTab] = useState('data'); 
+  const [isEditingMode, setIsEditingMode] = useState(false);
+  const [editTargetId, setEditTargetId] = useState(null);
+  const [formState, setFormState] = useState({
+    title: '', location: '東京都', eras: [], year: '', architects: [], usages: [], description: '', images: [], tags: '', isFeatured: false
+  });
+  const [tempFiles, setTempFiles] = useState([]);
+  const [newSnsLink, setNewSnsLink] = useState({ name: '', url: '' });
+  const [newMasterItem, setNewMasterItem] = useState({ type: 'architects', value: '' });
+  
+  // サイト設定一時保存用
+  const [tempSiteContent, setTempSiteContent] = useState({ ...siteContent });
+  const [expandedImage, setExpandedImage] = useState(null);
+
+  useEffect(() => {
+    setTempSiteContent({ ...siteContent });
+  }, [siteContent, activeTab]);
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (adminPasswordInput === ADMIN_PASSWORD) {
+      setIsAdminAuth(true);
+      setAdminPasswordInput('');
+      showToast("管理システムにログインしました");
+    } else {
+      showToast("パスワードが間違っています");
+      setAdminPasswordInput('');
+    }
+  };
+
+  const handleLogout = () => {
+    setIsAdminAuth(false);
+    setActiveTab('home');
+    showToast("ログアウトしました");
+  };
+
+  const showToast = (message) => {
+    setToast(message);
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const confirmAction = (message, actionFn) => {
+    setConfirmDialog({ message, onConfirm: actionFn });
+  };
+
+  // フィルタリング（修正：用途、建築家を正しくフィルタリング）
+  const filteredPostcards = useMemo(() => {
+    return postcards.filter(pc => {
+      const matchQuery = pc.title.includes(searchQuery) || pc.description.includes(searchQuery);
+      const matchEra = filters.era === 'すべて' || pc.eras.includes(filters.era);
+      const matchLoc = filters.location === 'すべて' || pc.location === filters.location;
+      const matchUsage = filters.usage === 'すべて' || pc.usages.includes(filters.usage);
+      const matchArch = filters.architect === 'すべて' || pc.architects.includes(filters.architect);
+      return matchQuery && matchEra && matchLoc && matchUsage && matchArch;
+    });
+  }, [postcards, searchQuery, filters]);
+
+  const featuredPostcards = useMemo(() => postcards.filter(pc => pc.isFeatured).slice(0, 10), [postcards]);
+
+  const processImageWithWatermark = (file) => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const fontSize = Math.max(20, img.height * 0.05);
+          ctx.font = `${fontSize}px serif`;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.save();
+          ctx.translate(img.width - fontSize * 1.5, img.height - fontSize * 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.fillText('日本近代建築', 0, 0);
+          ctx.restore();
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.onerror = reject;
+        img.src = e.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleFileChange = async (e) => {
+    const files = Array.from(e.target.files);
+    const processedUrls = [];
+    for (const file of files) {
+      if (file.type.startsWith('image/')) {
+        try {
+          const processedUrl = await processImageWithWatermark(file);
+          processedUrls.push(processedUrl);
+        } catch (error) {
+          showToast("画像の処理に失敗しました。");
+        }
+      }
+    }
+    setTempFiles(prev => [...prev, ...processedUrls]);
+  };
+
+  const handleSaveData = (e) => {
+    e.preventDefault();
+    if (formState.eras.length === 0) return showToast("時代を選択してください");
+    const combinedImages = [...formState.images, ...tempFiles];
+    if (isEditingMode) {
+      setPostcards(postcards.map(pc => pc.id === editTargetId ? { ...formState, id: editTargetId, images: combinedImages } : pc));
+      showToast("データを更新しました");
+    } else {
+      setPostcards([{ ...formState, id: Date.now(), images: combinedImages }, ...postcards]);
+      showToast("データを新規登録しました");
+    }
+    resetForm();
+  };
+
+  const resetForm = () => {
+    setFormState({ title: '', location: '東京都', eras: [], year: '', architects: [], usages: [], description: '', images: [], tags: '', isFeatured: false });
+    setTempFiles([]);
+    setIsEditingMode(false);
+    setEditTargetId(null);
+  };
+
+  const startEdit = (pc) => {
+    setFormState({ ...pc });
+    setTempFiles([]);
+    setIsEditingMode(true);
+    setEditTargetId(pc.id);
+    setAdminSubTab('data');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const deletePostcard = (id) => {
+    confirmAction("データを完全に削除しますか？", () => {
+      setPostcards(postcards.filter(p => p.id !== id));
+      showToast("削除しました");
+    });
+  };
+
+  const deleteMasterItem = (e, type, value) => {
+    e.stopPropagation();
+    confirmAction(`「${value}」を削除しますか？`, () => {
+      setMasterData(prev => ({ ...prev, [type]: prev[type].filter(item => item !== value) }));
+    });
+  };
+
+  const handleAddMasterItem = () => {
+    if (!newMasterItem.value.trim() || masterData[newMasterItem.type].includes(newMasterItem.value.trim())) return;
+    setMasterData(prev => ({ ...prev, [newMasterItem.type]: [...prev[newMasterItem.type], newMasterItem.value.trim()] }));
+    setNewMasterItem({ ...newMasterItem, value: '' });
+  };
+
+  const handleAddSnsLink = () => {
+    if (!newSnsLink.name.trim() || !newSnsLink.url.trim()) return;
+    setTempSiteContent(prev => {
+      const currentLinks = prev.snsLinks || [];
+      return { ...prev, snsLinks: [...currentLinks, { name: newSnsLink.name.trim(), url: newSnsLink.url.trim() }] };
+    });
+    setNewSnsLink({ name: '', url: '' });
+  };
+
+  const handleRemoveSnsLink = (index) => {
+    setTempSiteContent(prev => ({ ...prev, snsLinks: prev.snsLinks.filter((_, i) => i !== index) }));
+  };
+
+  const toggleSelection = (field, value) => {
+    setFormState(prev => {
+      const current = prev[field];
+      return { ...prev, [field]: current.includes(value) ? current.filter(v => v !== value) : [...current, value] };
+    });
+  };
+
+  const handleSaveSiteSettings = () => {
+    setSiteContent({ ...tempSiteContent });
+    showToast("サイトの表示内容を更新しました。");
+  };
+
+  return (
+    <div className="min-h-screen bg-[#fcfaf7] font-serif text-stone-800 flex flex-col">
+      {/* 通知 */}
+      {toast && (
+        <div className="fixed top-4 left-1/2 transform -translate-x-1/2 bg-stone-800 text-white px-6 py-3 rounded shadow-lg z-50 flex items-center transition-all">
+          <Info className="w-5 h-5 mr-2" /> {toast}
+        </div>
+      )}
+
+      {/* 確認ダイアログ */}
+      {confirmDialog && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg p-6 max-w-sm w-full shadow-2xl">
+            <h3 className="text-lg font-bold mb-4">{confirmDialog.message}</h3>
+            <div className="flex justify-end gap-3 mt-6">
+              <button onClick={() => setConfirmDialog(null)} className="px-4 py-2 border rounded hover:bg-stone-50">キャンセル</button>
+              <button onClick={() => { confirmDialog.onConfirm(); setConfirmDialog(null); }} className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">実行する</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ナビゲーションバー */}
+      <header className="bg-stone-900 text-stone-100 shadow-lg sticky top-0 z-40">
+        <div className="container mx-auto px-4 py-3 flex flex-col sm:flex-row justify-between items-center gap-4">
+          <h1 className="text-xl font-bold tracking-widest flex items-center cursor-pointer" onClick={() => setActiveTab('home')}>
+            <Building className="w-5 h-5 mr-2 text-stone-400" />
+            日本近代建築 <span className="text-stone-400 ml-2 text-sm font-normal">アーカイブ</span>
+          </h1>
+          <nav className="flex flex-wrap justify-center gap-2 sm:gap-6 text-sm">
+            {[
+              { id: 'home', label: 'ホーム', icon: Home }, 
+              { id: 'archive', label: '資料検索', icon: Search }, 
+              { id: 'about', label: '詳細・規約', icon: FileText }
+            ].map(tab => (
+              <button 
+                key={tab.id} 
+                onClick={() => setActiveTab(tab.id)} 
+                className={`flex items-center px-3 py-2 rounded-md transition-all ${activeTab === tab.id ? 'bg-stone-800 text-white shadow-inner' : 'text-stone-400 hover:text-white hover:bg-stone-800'}`}
+              >
+                <tab.icon className="w-4 h-4 mr-1.5" /> {tab.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      <main className="flex-1 container mx-auto px-4 py-8">
+        
+        {/* --- HOME --- */}
+        {activeTab === 'home' && (
+          <div className="space-y-16 fade-in">
+            <div className="max-w-4xl mx-auto py-12 text-center space-y-8 bg-white border border-stone-200 p-8 shadow-sm rounded-lg">
+              <h2 className="text-3xl sm:text-4xl font-bold text-stone-800 leading-tight">{siteContent.homeTitle}</h2>
+              <p className="text-base sm:text-lg text-stone-600 leading-relaxed max-w-2xl mx-auto whitespace-pre-wrap">{siteContent.homeDescription}</p>
+              <button onClick={() => setActiveTab('archive')} className="bg-stone-800 text-white px-8 py-4 rounded hover:bg-stone-700 shadow-md flex items-center mx-auto transition-transform hover:scale-105">
+                アーカイブを閲覧する <ChevronRight className="ml-2 w-5 h-5" />
+              </button>
+            </div>
+            {featuredPostcards.length > 0 && (
+              <div className="relative w-full overflow-hidden py-10 bg-stone-100 border border-stone-200 rounded-lg">
+                <h3 className="text-center text-xs tracking-[0.3em] font-bold text-stone-500 mb-8 uppercase">おすすめのアーカイブ</h3>
+                <div className="flex space-x-6 animate-marquee whitespace-nowrap px-4">
+                  {[...featuredPostcards, ...featuredPostcards].map((pc, idx) => (
+                    <div key={`${pc.id}-${idx}`} onClick={() => setSelectedPostcard(pc)} className="inline-block w-64 flex-shrink-0 group cursor-pointer">
+                      <div className="aspect-[4/3] bg-white p-2 shadow border border-stone-200 group-hover:shadow-lg transition-all rounded">
+                        <img src={pc.images[0]} className="w-full h-full object-cover sepia-[0.3]" alt={pc.title} />
+                      </div>
+                      <p className="mt-3 text-xs font-bold text-stone-600 truncate text-center">{pc.title}</p>
+                    </div>
+                  ))}
+                </div>
+                <style>{`@keyframes marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } } .animate-marquee { display: flex; width: max-content; animation: marquee 30s linear infinite; } .animate-marquee:hover { animation-play-state: paused; }`}</style>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* --- ARCHIVE (検索) --- */}
+        {activeTab === 'archive' && (
+          <div className="flex flex-col lg:flex-row gap-8 fade-in">
+            <aside className="lg:w-72 flex-shrink-0">
+              <div className="bg-white p-6 border border-stone-200 shadow-sm rounded-lg sticky top-24">
+                <h3 className="font-bold border-b pb-3 mb-5 text-sm tracking-widest text-stone-600">検索条件</h3>
+                <div className="space-y-4 text-sm">
+                  <div>
+                    <label className="font-bold text-stone-500 block mb-1">キーワード</label>
+                    <input type="text" className="w-full px-3 py-2 border rounded focus:ring-2 focus:ring-stone-400 outline-none" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="名称などを入力..." />
+                  </div>
+                  <div>
+                    <label className="font-bold text-stone-500 block mb-1">時代</label>
+                    <select className="w-full px-3 py-2 border rounded outline-none" value={filters.era} onChange={e => setFilters({...filters, era: e.target.value})}>
+                      <option value="すべて">すべて</option>{masterData.eras.map(e => <option key={e} value={e}>{e}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-bold text-stone-500 block mb-1">所在地</label>
+                    <select className="w-full px-3 py-2 border rounded outline-none" value={filters.location} onChange={e => setFilters({...filters, location: e.target.value})}>
+                      <option value="すべて">すべて</option>{masterData.locations.map(l => <option key={l} value={l}>{l}</option>)}
+                    </select>
+                  </div>
+                  {/* --- 用途・建築家の検索項目を復元 --- */}
+                  <div>
+                    <label className="font-bold text-stone-500 block mb-1">用途</label>
+                    <select className="w-full px-3 py-2 border rounded outline-none" value={filters.usage} onChange={e => setFilters({...filters, usage: e.target.value})}>
+                      <option value="すべて">すべて</option>{masterData.usages.map(u => <option key={u} value={u}>{u}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-bold text-stone-500 block mb-1">建築家</label>
+                    <select className="w-full px-3 py-2 border rounded outline-none" value={filters.architect} onChange={e => setFilters({...filters, architect: e.target.value})}>
+                      <option value="すべて">すべて</option>{masterData.architects.map(a => <option key={a} value={a}>{a}</option>)}
+                    </select>
+                  </div>
+                  <button onClick={() => setFilters({ era: 'すべて', location: 'すべて', usage: 'すべて', architect: 'すべて' })} className="w-full text-xs text-stone-400 hover:text-stone-800 transition-colors pt-2">
+                    フィルタをリセット
+                  </button>
+                </div>
+              </div>
+            </aside>
+            <div className="flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                {filteredPostcards.map(pc => (
+                  <div key={pc.id} onClick={() => setSelectedPostcard(pc)} className="bg-white border p-4 rounded-lg shadow-sm hover:shadow-xl cursor-pointer group transition-all">
+                    <div className="aspect-[4/3] bg-stone-100 overflow-hidden mb-4 rounded relative border border-stone-100">
+                      <img src={pc.images[0]} className="w-full h-full object-cover sepia-[0.3] group-hover:scale-105 transition-transform duration-500" alt={pc.title} />
+                      {pc.isFeatured && <div className="absolute top-2 left-2 bg-amber-500 text-white p-1.5 rounded-full shadow"><Star className="w-3 h-3 fill-current" /></div>}
+                    </div>
+                    <h4 className="font-bold text-lg mb-2 text-stone-800 line-clamp-1">{pc.title}</h4>
+                    <div className="flex flex-wrap gap-1 text-[10px]">
+                      {pc.eras.map(e => <span key={e} className="bg-stone-800 text-white px-2 py-1 rounded-sm">{e}</span>)}
+                      <span className="bg-stone-200 text-stone-700 px-2 py-1 rounded-sm">{pc.location}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {filteredPostcards.length === 0 && (
+                <div className="text-center py-20 text-stone-400 bg-white border rounded-lg">該当する資料が見つかりませんでした。</div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* --- ABOUT --- */}
+        {activeTab === 'about' && (
+          <div className="max-w-3xl mx-auto space-y-8 py-8 fade-in">
+            <section className="bg-white p-8 sm:p-12 border shadow-sm rounded-lg">
+              <h2 className="text-2xl font-bold mb-6 border-l-4 border-stone-800 pl-4">アーカイブについて</h2>
+              <div className="leading-relaxed text-stone-700 whitespace-pre-wrap">{siteContent.aboutText}</div>
+            </section>
+            <section className="bg-white p-8 sm:p-12 border shadow-sm rounded-lg">
+              <h2 className="text-2xl font-bold mb-6 flex items-center"><Info className="w-6 h-6 mr-3 text-stone-500" /> 利用規約</h2>
+              <div className="leading-relaxed text-stone-700 whitespace-pre-wrap mb-8">{siteContent.terms}</div>
+              {siteContent.snsLinks && siteContent.snsLinks.length > 0 && (
+                <div className="pt-6 border-t border-stone-200">
+                  <h3 className="font-bold mb-4 text-stone-600">公式リンク</h3>
+                  <div className="flex flex-wrap gap-4">
+                    {siteContent.snsLinks.map((link, idx) => (
+                      <a key={idx} href={link.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 bg-stone-50 px-4 py-2 border rounded hover:border-stone-800 transition-colors text-sm font-bold">
+                        <ExternalLink className="w-4 h-4" /> {link.name}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* --- ADMIN (管理画面) --- */}
+        {activeTab === 'admin' && (
+          <div className="max-w-6xl mx-auto fade-in">
+            {!isAdminAuth ? (
+              <div className="bg-white border p-12 text-center shadow-lg max-w-md mx-auto mt-10 rounded-xl">
+                <div className="bg-stone-100 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
+                  <Lock className="w-10 h-10 text-stone-400" />
+                </div>
+                <h2 className="text-2xl font-bold mb-2">システム管理室</h2>
+                <p className="text-sm text-stone-500 mb-8">アクセスにはマスターパスワードが必要です。</p>
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <input 
+                    type="password" 
+                    className="w-full border p-4 bg-stone-50 text-center tracking-widest rounded outline-none focus:ring-2 focus:ring-stone-400" 
+                    placeholder="パスワードを入力"
+                    value={adminPasswordInput}
+                    onChange={e => setAdminPasswordInput(e.target.value)}
+                  />
+                  <button type="submit" className="w-full bg-stone-800 text-white py-4 rounded font-bold hover:bg-black transition-colors shadow-md">
+                    ロックを解除
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <div className="bg-white border shadow-sm rounded-xl overflow-hidden">
+                <div className="flex flex-wrap bg-stone-100 border-b p-2 gap-2">
+                  <button onClick={() => setAdminSubTab('data')} className={`px-4 py-2 text-sm font-bold rounded-md flex items-center gap-2 transition-colors ${adminSubTab === 'data' ? 'bg-white shadow text-stone-800' : 'text-stone-500 hover:bg-stone-200'}`}>
+                    <Layout className="w-4 h-4" /> データ管理
+                  </button>
+                  <button onClick={() => setAdminSubTab('master')} className={`px-4 py-2 text-sm font-bold rounded-md flex items-center gap-2 transition-colors ${adminSubTab === 'master' ? 'bg-white shadow text-stone-800' : 'text-stone-500 hover:bg-stone-200'}`}>
+                    <FileText className="w-4 h-4" /> マスター管理
+                  </button>
+                  <button onClick={() => setAdminSubTab('site')} className={`px-4 py-2 text-sm font-bold rounded-md flex items-center gap-2 transition-colors ${adminSubTab === 'site' ? 'bg-white shadow text-stone-800' : 'text-stone-500 hover:bg-stone-200'}`}>
+                    <Settings className="w-4 h-4" /> サイト全体設定
+                  </button>
+                  <div className="flex-1"></div>
+                  <button onClick={handleLogout} className="px-4 py-2 text-sm font-bold rounded-md flex items-center gap-2 text-red-600 hover:bg-red-50 transition-colors">
+                    <LogOut className="w-4 h-4" /> ログアウト
+                  </button>
+                </div>
+
+                <div className="p-6 sm:p-8">
+                  {adminSubTab === 'data' ? (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                      {/* 左サイド：リスト */}
+                      <div className="lg:col-span-4 space-y-6">
+                        <div className="border border-stone-200 rounded-lg p-5">
+                          <h3 className="font-bold mb-4 flex items-center text-sm"><FileText className="w-4 h-4 mr-1" /> 登録済み資料</h3>
+                          <div className="space-y-2 max-h-[800px] overflow-y-auto pr-2">
+                            {postcards.map(pc => (
+                              <div key={pc.id} className="flex items-center justify-between p-3 border rounded bg-stone-50 hover:bg-stone-100 transition-colors">
+                                <span className="truncate flex-1 text-sm font-bold">{pc.title}</span>
+                                <div className="flex gap-1 ml-2">
+                                  <button onClick={() => startEdit(pc)} className="p-1.5 bg-white border rounded hover:text-blue-600"><Edit3 className="w-3 h-3" /></button>
+                                  <button onClick={() => deletePostcard(pc.id)} className="p-1.5 bg-white border rounded hover:text-red-600"><Trash2 className="w-3 h-3" /></button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="lg:col-span-8">
+                        <div className="border rounded-lg p-6 sm:p-8">
+                          <div className="flex justify-between items-center border-b pb-4 mb-6">
+                            <h3 className="font-bold text-xl flex items-center">
+                              {isEditingMode ? <Edit3 className="w-5 h-5 mr-2 text-blue-600" /> : <Plus className="w-5 h-5 mr-2" />}
+                              {isEditingMode ? "資料の編集" : "新規登録"}
+                            </h3>
+                            {isEditingMode && <button onClick={resetForm} className="text-sm text-stone-500 hover:underline">新規作成に戻る</button>}
+                          </div>
+                          <form onSubmit={handleSaveData} className="space-y-6">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-1 text-stone-600">タイトル</label>
+                                <input required className="w-full border p-3 rounded outline-none focus:ring-2 focus:ring-stone-300 font-serif" value={formState.title} onChange={e => setFormState({...formState, title: e.target.value})} />
+                              </div>
+                              <div>
+                                <label className="block text-sm font-bold mb-1 text-stone-600">所在地</label>
+                                <select className="w-full border p-3 rounded" value={formState.location} onChange={e => setFormState({...formState, location: e.target.value})}>
+                                  {masterData.locations.map(l => <option key={l} value={l}>{l}</option>)}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-sm font-bold mb-1 text-stone-600">竣工年月</label>
+                                <input className="w-full border p-3 rounded" value={formState.year} onChange={e => setFormState({...formState, year: e.target.value})} placeholder="例: 19XX年" />
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-2 text-stone-600">時代</label>
+                                <div className="flex flex-wrap gap-2">
+                                  {masterData.eras.map(e => (
+                                    <button key={e} type="button" onClick={() => toggleSelection('eras', e)} className={`px-4 py-2 border rounded-full text-xs font-bold transition-colors ${formState.eras.includes(e) ? 'bg-stone-800 text-white' : 'bg-white text-stone-500 hover:bg-stone-100'}`}>{e}</button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-2 text-stone-600">画像（透かしが自動で入ります）</label>
+                                <div className="flex flex-wrap gap-4 p-4 border-2 border-dashed rounded bg-stone-50 min-h-[120px]">
+                                  {formState.images.map((img, i) => (
+                                    <div key={i} className="w-24 h-24 border bg-white relative group rounded overflow-hidden">
+                                      <img src={img} className="w-full h-full object-cover" alt="registered" />
+                                      <button type="button" onClick={() => setFormState({...formState, images: formState.images.filter((_, idx) => idx !== i)})} className="absolute top-1 right-1 bg-red-600 text-white rounded-full p-1 opacity-0 group-hover:opacity-100"><X className="w-3 h-3" /></button>
+                                    </div>
+                                  ))}
+                                  {tempFiles.map((img, i) => (
+                                    <div key={`temp-${i}`} className="w-24 h-24 border-2 border-blue-400 bg-white relative rounded overflow-hidden">
+                                      <img src={img} className="w-full h-full object-cover opacity-80" alt="new" />
+                                      <button type="button" onClick={() => setTempFiles(tempFiles.filter((_, idx) => idx !== i))} className="absolute top-1 right-1 bg-red-600 text-white rounded-full p-1"><X className="w-3 h-3" /></button>
+                                    </div>
+                                  ))}
+                                  <label className="w-24 h-24 border-2 border-dashed flex flex-col items-center justify-center cursor-pointer hover:bg-stone-200 rounded text-stone-400">
+                                    <Camera className="w-6 h-6 mb-1" />
+                                    <span className="text-[10px]">追加</span>
+                                    <input type="file" multiple hidden onChange={handleFileChange} accept="image/*" />
+                                  </label>
+                                </div>
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-2 text-stone-600">建築家</label>
+                                <div className="flex flex-wrap gap-2 p-3 border rounded bg-stone-50">
+                                  {masterData.architects.map(a => (
+                                    <label key={a} className="flex items-center gap-2 text-sm bg-white px-3 py-1.5 border rounded cursor-pointer hover:bg-stone-100">
+                                      <input type="checkbox" checked={formState.architects.includes(a)} onChange={() => toggleSelection('architects', a)} className="rounded border-stone-300" /> {a}
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-2 text-stone-600">用途</label>
+                                <div className="flex flex-wrap gap-2 p-3 border rounded bg-stone-50">
+                                  {masterData.usages.map(u => (
+                                    <label key={u} className="flex items-center gap-2 text-sm bg-white px-3 py-1.5 border rounded cursor-pointer hover:bg-stone-100">
+                                      <input type="checkbox" checked={formState.usages.includes(u)} onChange={() => toggleSelection('usages', u)} className="rounded border-stone-300" /> {u}
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-1 text-stone-600">解説</label>
+                                <textarea required rows="4" className="w-full border p-3 rounded outline-none focus:ring-2 focus:ring-stone-300 font-serif" value={formState.description} onChange={e => setFormState({...formState, description: e.target.value})}></textarea>
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-sm font-bold mb-1 text-stone-600">タグ（カンマ区切り）</label>
+                                <input className="w-full border p-3 rounded" value={formState.tags} onChange={e => setFormState({...formState, tags: e.target.value})} placeholder="例: 煉瓦造, 洋風建築" />
+                              </div>
+                              <div className="md:col-span-2 flex items-center gap-2">
+                                <input type="checkbox" id="featured" checked={formState.isFeatured} onChange={e => setFormState({...formState, isFeatured: e.target.checked})} className="w-5 h-5 rounded border-stone-300 text-stone-800 focus:ring-stone-800" />
+                                <label htmlFor="featured" className="font-bold cursor-pointer select-none">おすすめ（トップページに表示）</label>
+                              </div>
+                            </div>
+                            <div className="pt-6 border-t flex justify-end gap-4">
+                              {isEditingMode && <button type="button" onClick={resetForm} className="px-6 py-3 border rounded font-bold hover:bg-stone-50">キャンセル</button>}
+                              <button type="submit" className="px-8 py-3 bg-stone-800 text-white font-bold rounded shadow hover:bg-black flex items-center">
+                                <Save className="w-5 h-5 mr-2" /> {isEditingMode ? "更新する" : "登録する"}
+                              </button>
+                            </div>
+                          </form>
+                        </div>
+                      </div>
+                    </div>
+                  ) : adminSubTab === 'master' ? (
+                    <div className="max-w-4xl mx-auto space-y-6">
+                      <div className="border border-stone-200 rounded-lg p-6 sm:p-8 bg-stone-50">
+                        <h3 className="font-bold text-xl mb-6 flex items-center"><FileText className="w-6 h-6 mr-2" /> マスター項目の追加・管理</h3>
+                        <div className="flex gap-2 mb-8 bg-white p-4 border rounded shadow-sm">
+                          <select className="border p-2 rounded text-sm" value={newMasterItem.type} onChange={e => setNewMasterItem({...newMasterItem, type: e.target.value})}>
+                            <option value="architects">建築家</option>
+                            <option value="usages">用途</option>
+                          </select>
+                          <input className="flex-1 border p-2 rounded text-sm outline-none focus:ring-2 focus:ring-stone-300" value={newMasterItem.value} onChange={e => setNewMasterItem({...newMasterItem, value: e.target.value})} placeholder="新しい項目名を入力..." />
+                          <button onClick={handleAddMasterItem} className="bg-stone-800 text-white px-6 py-2 rounded font-bold hover:bg-black transition-colors flex items-center"><Plus className="w-4 h-4 mr-1" /> 追加</button>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                          <div className="bg-white p-4 border rounded shadow-sm">
+                            <p className="text-sm font-bold text-stone-600 mb-4 border-b pb-2">建築家リスト</p>
+                            <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto pr-2">
+                              {masterData.architects.map(a => (
+                                <span key={a} className="inline-flex items-center gap-2 bg-stone-100 border border-stone-200 px-3 py-1.5 rounded text-sm">
+                                  {a}
+                                  <button onClick={(e) => deleteMasterItem(e, 'architects', a)} className="text-stone-400 hover:text-red-500 bg-white rounded-full p-0.5"><X className="w-3 h-3" /></button>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="bg-white p-4 border rounded shadow-sm">
+                            <p className="text-sm font-bold text-stone-600 mb-4 border-b pb-2">用途リスト</p>
+                            <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto pr-2">
+                              {masterData.usages.map(u => (
+                                <span key={u} className="inline-flex items-center gap-2 bg-stone-100 border border-stone-200 px-3 py-1.5 rounded text-sm">
+                                  {u}
+                                  <button onClick={(e) => deleteMasterItem(e, 'usages', u)} className="text-stone-400 hover:text-red-500 bg-white rounded-full p-0.5"><X className="w-3 h-3" /></button>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="max-w-3xl mx-auto space-y-8">
+                      <h3 className="font-bold text-xl mb-6 border-b pb-4 flex items-center"><Settings className="w-6 h-6 mr-2" /> サイト全体設定</h3>
+                      
+                      <div className="space-y-4">
+                        <label className="block font-bold text-stone-600">ホーム：キャッチコピー</label>
+                        <input className="w-full border p-3 rounded font-serif text-lg" value={tempSiteContent.homeTitle} onChange={e => setTempSiteContent({...tempSiteContent, homeTitle: e.target.value})} />
+                      </div>
+                      
+                      <div className="space-y-4">
+                        <label className="block font-bold text-stone-600">ホーム：説明文</label>
+                        <textarea rows="4" className="w-full border p-3 rounded font-serif" value={tempSiteContent.homeDescription} onChange={e => setTempSiteContent({...tempSiteContent, homeDescription: e.target.value})}></textarea>
+                      </div>
+                      
+                      <div className="space-y-4">
+                        <label className="block font-bold text-stone-600">アーカイブについて</label>
+                        <textarea rows="6" className="w-full border p-3 rounded font-serif" value={tempSiteContent.aboutText} onChange={e => setTempSiteContent({...tempSiteContent, aboutText: e.target.value})}></textarea>
+                      </div>
+                      
+                      <div className="space-y-4">
+                        <label className="block font-bold text-stone-600">利用規約</label>
+                        <textarea rows="6" className="w-full border p-3 rounded font-serif" value={tempSiteContent.terms} onChange={e => setTempSiteContent({...tempSiteContent, terms: e.target.value})}></textarea>
+                      </div>
+
+                      <div className="space-y-4 border-t pt-6">
+                        <label className="block font-bold text-stone-600">公式SNS・リンク設定</label>
+                        <div className="space-y-3">
+                          {(tempSiteContent.snsLinks || []).map((link, idx) => (
+                            <div key={idx} className="flex gap-2 items-center bg-stone-50 p-2 rounded border">
+                              <span className="font-bold w-1/3 truncate px-2">{link.name}</span>
+                              <span className="text-stone-500 w-1/2 truncate px-2 text-sm">{link.url}</span>
+                              <button onClick={() => handleRemoveSnsLink(idx)} className="ml-auto text-red-500 hover:text-red-700 p-2"><Trash2 className="w-4 h-4" /></button>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex gap-2 mt-4 bg-white p-4 border rounded shadow-sm">
+                          <input className="w-1/3 border p-2 rounded text-sm" placeholder="表示名 (例: X)" value={newSnsLink.name} onChange={e => setNewSnsLink({...newSnsLink, name: e.target.value})} />
+                          <input className="w-1/2 border p-2 rounded text-sm" placeholder="URL" value={newSnsLink.url} onChange={e => setNewSnsLink({...newSnsLink, url: e.target.value})} />
+                          <button onClick={handleAddSnsLink} className="ml-auto bg-stone-800 text-white px-4 py-2 rounded text-sm font-bold hover:bg-black">追加</button>
+                        </div>
+                      </div>
+
+                      <div className="pt-6 border-t flex justify-end">
+                        <button onClick={handleSaveSiteSettings} className="px-8 py-3 bg-stone-800 text-white font-bold rounded shadow hover:bg-black flex items-center">
+                          <Save className="w-5 h-5 mr-2" /> 設定を保存する
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* --- フッター --- */}
+      <footer className="bg-stone-900 text-stone-400 py-8 text-center text-sm mt-auto">
+        <p>&copy; {new Date().getFullYear()} 日本近代建築アーカイブプロジェクト. All Rights Reserved.</p>
+      </footer>
+
+      {/* --- 右下固定の管理室ボタン --- */}
+      <button 
+        onClick={() => setActiveTab('admin')} 
+        className="fixed bottom-6 right-6 bg-white border border-stone-200 text-stone-400 hover:text-stone-800 hover:bg-stone-50 p-3 rounded-full shadow-lg transition-all z-40 opacity-70 hover:opacity-100"
+        title="システム管理室"
+      >
+        <ShieldCheck className="w-6 h-6" />
+      </button>
+
+      {/* --- モーダル: 絵葉書詳細 --- */}
+      {selectedPostcard && (
+        <div className="fixed inset-0 bg-black/80 z-50 overflow-y-auto flex items-center justify-center p-4 backdrop-blur-sm" onClick={() => setSelectedPostcard(null)}>
+          <div className="bg-white rounded-lg w-full max-w-5xl shadow-2xl overflow-hidden flex flex-col md:flex-row relative" onClick={e => e.stopPropagation()}>
+            <button onClick={() => setSelectedPostcard(null)} className="absolute top-4 right-4 z-10 bg-black/50 text-white p-2 rounded-full hover:bg-black transition-colors"><X className="w-6 h-6" /></button>
+            <div className="md:w-3/5 bg-stone-100 flex items-center justify-center p-8 relative group">
+              <img src={selectedPostcard.images[0]} className="max-w-full max-h-[70vh] object-contain shadow-lg cursor-zoom-in" alt={selectedPostcard.title} onClick={() => setExpandedImage(selectedPostcard.images[0])} />
+              <div className="absolute bottom-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                <button onClick={() => setExpandedImage(selectedPostcard.images[0])} className="bg-white/90 p-2 rounded shadow hover:bg-white"><Maximize2 className="w-5 h-5" /></button>
+                <a href={selectedPostcard.images[0]} download className="bg-white/90 p-2 rounded shadow hover:bg-white"><Download className="w-5 h-5" /></a>
+              </div>
+            </div>
+            <div className="md:w-2/5 p-8 max-h-[80vh] overflow-y-auto bg-[#fcfaf7]">
+              <div className="flex flex-wrap gap-2 mb-4">
+                {selectedPostcard.eras.map(e => <span key={e} className="bg-stone-800 text-white text-xs px-2 py-1 rounded">{e}</span>)}
+                <span className="border border-stone-300 text-stone-600 text-xs px-2 py-1 rounded">{selectedPostcard.location}</span>
+              </div>
+              <h2 className="text-3xl font-bold mb-2 text-stone-900 leading-tight">{selectedPostcard.title}</h2>
+              {selectedPostcard.year && <p className="text-sm text-stone-500 mb-6 font-bold">{selectedPostcard.year}</p>}
+              
+              <div className="space-y-6">
+                <div className="bg-white p-4 border rounded shadow-sm space-y-3 text-sm">
+                  <div className="flex border-b pb-2"><span className="w-24 font-bold text-stone-500 shrink-0">建築家</span><span className="font-bold">{selectedPostcard.architects.join('、 ')}</span></div>
+                  <div className="flex border-b pb-2"><span className="w-24 font-bold text-stone-500 shrink-0">用途</span><span>{selectedPostcard.usages.join('、 ')}</span></div>
+                  {selectedPostcard.tags && (
+                    <div className="flex pt-1">
+                      <span className="w-24 font-bold text-stone-500 shrink-0">タグ</span>
+                      <div className="flex flex-wrap gap-1">
+                        {typeof selectedPostcard.tags === 'string' 
+                          ? selectedPostcard.tags.split(',').map(t => <span key={t} className="bg-stone-200 text-[10px] px-1.5 py-0.5 rounded">{t.trim()}</span>)
+                          : selectedPostcard.tags.map(t => <span key={t} className="bg-stone-200 text-[10px] px-1.5 py-0.5 rounded">{t}</span>)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <h3 className="font-bold border-b-2 border-stone-800 pb-2 mb-3 text-lg">解説</h3>
+                  <p className="text-stone-700 leading-loose whitespace-pre-wrap">{selectedPostcard.description}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- フルスクリーン画像表示 --- */}
+      {expandedImage && (
+        <div className="fixed inset-0 z-[60] bg-black flex items-center justify-center p-4" onClick={() => setExpandedImage(null)}>
+           <button className="absolute top-4 right-4 text-white hover:text-stone-300 p-4"><X className="w-8 h-8" /></button>
+           <img src={expandedImage} className="max-w-full max-h-full object-contain cursor-zoom-out" alt="Expanded" />
+        </div>
+      )}
+    </div>
+  );
+}
